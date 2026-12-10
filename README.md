@@ -17,6 +17,10 @@ Each hand is encoded by two values `(low, high)`, where `low` counts all Aces as
 
 This representation implicitly distinguishes soft and hard hands without introducing an explicit indicator.
 
+The non-counting DQN state also includes the dealer's upcard and whether doubling is legal. Its four-input network cannot load older three-input checkpoints; it must be retrained.
+
+Both DQN agents synchronize their target network with the online network every 1,000 optimizer updates. Checkpoints retain the update count when training is resumed.
+
 In short
 - `low <= high <= 21`
 - `high - low ∈ {0, 10}`
