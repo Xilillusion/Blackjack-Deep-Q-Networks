@@ -105,12 +105,12 @@ class DQNAgent:
             self,
             action_size,
             state_size=0,
-            episodes=250_000,
+            val_start=150_000,
             hidden_dims=(64, 64),
             max_memory=15000,
             batch_size=512,
-            decay_ratio=0.5,
-            epsilon_min=0.1,
+            decay_ratio=1.0,
+            epsilon_min=0.02,
             learning_rate=3e-3,
             learning_rate_min=1e-5,
             target_interval=1000,
@@ -135,17 +135,13 @@ class DQNAgent:
         # Counters
         self.epsilon = 1.0  # Initial exploration rate
         self.training_steps = 0  # Counter for training steps
-        decay_steps = max(1, int(episodes * decay_ratio))
+        decay_steps = max(1, int(val_start * decay_ratio))
         self.epsilon_step = (1.0 - epsilon_min) / decay_steps
-        self.lr_step = (learning_rate - learning_rate_min) / decay_steps
-
+       
         # Hyperparameters
         self.gamma = 1.0    # Fixed discount factor for episodic tasks
         self.batch_size = batch_size
         self.epsilon_min = epsilon_min
-        self.decay_ratio = decay_ratio
-        self.learning_rate = learning_rate
-        self.learning_rate_min = learning_rate_min
         self.target_interval = target_interval
         self.memory = ReplayBuffer(max_memory, state_size)
 
@@ -154,14 +150,22 @@ class DQNAgent:
         self.target_model = FNN(state_size, action_size, hidden_dims).to(self.device)
         self.target_model.load_state_dict(self.model.state_dict())
         
-        self.optimizer = optim.Adam(self.model.parameters(), lr=self.learning_rate)
+        self.optimizer = optim.Adam(self.model.parameters(), lr=learning_rate)
         self.criterion = nn.SmoothL1Loss()
+        self.scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+            self.optimizer,
+            mode='max',
+            factor=0.5,
+            patience=1,
+            threshold=1e-3,
+            threshold_mode="abs",
+            min_lr=learning_rate_min,
+        )
 
     def _update_params(self):
-        """Decays exploration and learning-rate parameters."""
+        """Decays exploration rate parameters."""
         self.epsilon = max(self.epsilon_min, self.epsilon - self.epsilon_step)
-        self.optimizer.param_groups[0]['lr'] = max(self.learning_rate_min, self.optimizer.param_groups[0]['lr'] - self.lr_step)
-
+        
     def remember(self, state, action, reward, next_state, done):
         """Add one transition to the replay buffer.
 
@@ -237,33 +241,25 @@ class DQNAgent:
         if self.training_steps % self.target_interval == 0:
             self.target_model.load_state_dict(self.model.state_dict())
         self._update_params()
-    
+
     def save_model(self, path):
-        """Save policy, target, and training state to disk.
+        """Save policy state to disk.
 
         Args:
             path: Destination checkpoint path.
         """
-        torch.save({
-            'model_state_dict': self.model.state_dict(),
-            'target_model_state_dict': self.target_model.state_dict(),
-            'training_steps': self.training_steps,
-            'epsilon': self.epsilon
-        }, path)
-    
-    def load_model(self, path):
-        """Load a saved agent checkpoint when the path exists.
+        torch.save(self.model.state_dict(), path)
 
+    def load_model(self, path):
+        """Load policy and target network weights from disk.
+        
         Args:
-            path: Checkpoint path to load.
+                    path: Checkpoint path to load.
         """
         if os.path.exists(path):
-            checkpoint = torch.load(path, map_location=self.device)
-            self.model.load_state_dict(checkpoint['model_state_dict'])
-            self.target_model.load_state_dict(checkpoint.get('target_model_state_dict', checkpoint['model_state_dict']))
-            self.training_steps = checkpoint.get('training_steps', 0)
-            self.epsilon = checkpoint.get('epsilon', self.epsilon)
-            self._update_params()
+            state_dict = torch.load(path, map_location=self.device, weights_only=True)
+            self.model.load_state_dict(state_dict)
+            self.target_model.load_state_dict(state_dict)
 
 
 def get_state(game):
@@ -296,10 +292,10 @@ def get_state(game):
 def train(
         agent,
         game,
-        episodes: int = 250_000,
-        patience: int = 2,
-        val_times: int = 5,
-        val_seed: int = 42,
+        episodes: int = 500_000,
+        patience: int = 3,
+        val_episodes: int = 150_000,
+        val_start: int = 150_000,
         trial: optuna.Trial | None = None,
         pos: int = 0,
         desc: str = "Training",
@@ -311,19 +307,17 @@ def train(
         game: Blackjack game used for episodes and evaluation.
         episodes: Maximum number of training episodes.
         patience: Validation failures allowed before early stopping.
-        val_times: Number of target validation checkpoints.
-        val_seed: Random seed used for validation games.
+        val_episodes: Number of validation episodes.
+        val_start: Episode to start validation.
         trial: Optional Optuna trial for reporting and pruning.
 
     Returns:
         The best decision expected value observed during validation.
     """
     # Validation settings
-    curr_patience = 0
-    log_interval = episodes // 500
-    val_episodes = episodes // 5
-    val_start = episodes // 2
-    val_interval = max(1, (episodes - val_start) // val_times)
+    log_interval = max(1, val_start // 100)
+    val_interval = max(1, val_start // 5)
+    curr_patience = patience
 
     agent.model.train()
     total_reward = 0.0  # Only for convergence monitoring
@@ -363,13 +357,16 @@ def train(
             if ep < val_start or (ep - val_start) % val_interval != 0:
                 continue
             # Validate the agent's performance
-            _, decision_ev = evaluate(agent, game, val_episodes, seed=val_seed, desc="Validating", pos=pos+1)
+            _, decision_ev = evaluate(agent, game, val_episodes, seed=ep, desc="Validating", pos=pos+1)
 
             # Report intermediate result to Optuna and check for pruning
             if trial is not None:
                 trial.report(decision_ev, step=ep)
                 if trial.should_prune():
                     raise optuna.TrialPruned()
+
+            # Step LR scheduler based on validation EV
+            agent.scheduler.step(decision_ev)
 
             # Save the model if it has the best overall expected value so far
             if decision_ev > best_ev:
@@ -387,7 +384,7 @@ def train(
     return best_ev
 
 
-def evaluate(agent, game, episodes, seed=None, desc="Evaluating", pos=1):
+def evaluate(agent, game, episodes=150_000, seed=None, desc="Evaluating", pos=1):
     """Evaluate an agent greedily over a fixed number of episodes.
 
     Args:
@@ -543,7 +540,7 @@ if __name__ == "__main__":
     torch.set_num_threads(1)
 
     # 1. Setup the environment and network for the worst-case scenario
-    deck = ExactCountDeck(suit=0, deck=6)
+    deck = ExactCountDeck(n_decks=6)
     game = EuropeanGame(deck)
     action_size = 4
     state_size = 42

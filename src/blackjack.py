@@ -1,14 +1,13 @@
 import random
 
 ONE_SUIT = list(range(1,10)) + [10]*4
-ONE_DECK = ONE_SUIT * 4
 
 BLACKJACK_MULTIPLIER = 1.5
 DOUBLE_MULTIPLIER = 2
 SURRENDER_MULTIPLIER = -0.5
 
 class Deck:
-    def __init__(self, suit=0, deck=0, shuffle_func=None):
+    def __init__(self, n_suits=0, n_decks=0, shuffle_func=None):
         pass
     def observe(self, card: int) -> None:
         pass
@@ -17,7 +16,7 @@ class Deck:
 
 
 class InfiniteDeck(Deck):
-    def __init__(self, suit=0, deck=0, shuffle_func=None):
+    def __init__(self, n_suits=0, n_decks=0, shuffle_func=None):
         self.pile = ONE_SUIT
     
     def reset(self):
@@ -32,18 +31,17 @@ def cut_card_shuffle(percent_left):
     return percent_left < random.uniform(0.2, 0.4)
 
 class ShuffleDeck(Deck):
-    def __init__(self, suit=0, deck=0, shuffle_func=cut_card_shuffle):
-        if suit == 0 and deck == 0:
+    def __init__(self, n_suits=0, n_decks=0, shuffle_func=cut_card_shuffle):
+        if n_suits == 0 and n_decks == 0:
             raise ValueError("Deck cannot be initialized with 0 suits and 0 decks.")
             
-        self.suit = suit
-        self.deck = deck
+        self.n_suits = n_suits + 4 * n_decks
         self.shuffle_func = shuffle_func
 
         self.new()
 
     def new(self):
-        self.pile = ONE_DECK * self.deck + ONE_SUIT * self.suit
+        self.pile = ONE_SUIT * self.n_suits
         random.shuffle(self.pile)
 
         self.total_cards = len(self.pile)
@@ -63,8 +61,7 @@ class ShuffleDeck(Deck):
 class ExactCountDeck(ShuffleDeck):
     def new(self):
         super().new()
-        base = 4 * self.deck + self.suit
-        self.rem_counts = [base]*9 + [4*base]
+        self.rem_counts = [self.n_suits]*9 + [4*self.n_suits]
 
     def get_features(self):
         return [i / self.card_left for i in self.rem_counts]
@@ -75,14 +72,14 @@ class ExactCountDeck(ShuffleDeck):
 class TrueCountDeck(ShuffleDeck):
     def __init__(
         self,
-        suit: int = 0,
-        deck: int = 0,
+        n_suits: int = 0,
+        n_decks: int = 0,
         shuffle_func=cut_card_shuffle,
         weights: tuple[int, ...] = (-1, 1, 1, 1, 1, 1, 0, 0, 0, -1),
     ):
         if len(weights) != 10:
             raise ValueError("Weights must have length 10.")
-        super().__init__(suit=suit, deck=deck, shuffle_func=shuffle_func)
+        super().__init__(n_suits=n_suits, n_decks=n_decks, shuffle_func=shuffle_func)
         self.weights = weights
 
     def new(self):
