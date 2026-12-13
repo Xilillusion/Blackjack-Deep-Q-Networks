@@ -6,9 +6,9 @@ A Double DQN implementation for learning optimal Blackjack basic strategy and ca
 
 ## Project Structure
 
-- `blackjack.py`: Blackjack simulator supporting multiple deck models (`InfiniteDeck`, `ShuffleDeck`, `TrueCountDeck`, `ExactCountDeck`) and casino rules (`EuropeanGame`, `AmericanGame`), with support for Hit, Stand, Double, and Surrender (splitting is not yet implemented).
-- `DQN.py`: Double DQN agent (`FNN`, `ReplayBuffer`, `DQNAgent`), state encoder (`get_state`), early-stopping training loop (`train`), greedy evaluator (`evaluate`), and basic-strategy table checker (`sanity_check`).
-- `tuner.py`: Multi-process & distributed hyperparameter tuner powered by Optuna (`TPESampler` + `MedianPruner`) and `click` CLI, supporting local SQLite, shared network logs (`JournalStorage`), and PostgreSQL/MySQL backends.
+- `src/blackjack.py`: Blackjack simulator supporting multiple deck models (`InfiniteDeck`, `ShuffleDeck`, `TrueCountDeck`, `ExactCountDeck`) and casino rules (`EuropeanGame`, `AmericanGame`), with support for Hit, Stand, Double, and Surrender (splitting is not yet implemented).
+- `src/DQN.py`: Double DQN agent (`FNN`, `ReplayBuffer`, `DQNAgent`), state encoder (`get_state`), early-stopping training loop (`train`), greedy evaluator (`evaluate`), and basic-strategy table checker (`sanity_check`).
+- `src/tuner.py`: Multi-process & distributed hyperparameter tuner powered by Optuna (`TPESampler` + `MedianPruner`) and `click` CLI, supporting local SQLite, shared network logs (`JournalStorage`), and PostgreSQL/MySQL backends.
 
 ## State Representation & Architecture
 
@@ -51,24 +51,21 @@ curl -LsSf [https://astral.sh/uv/install.sh](https://astral.sh/uv/install.sh) | 
 powershell -ExecutionPolicy ByPass -c "irm [https://astral.sh/uv/install.ps1](https://astral.sh/uv/install.ps1) | iex"
 ```
 
-2. **Initialize environment and install dependencies**:
+2. **Initialize environment**:
 ```bash
-uv init --no-readme
-uv add torch numpy tqdm optuna click
-
+uv sync
 ```
 
 *(Optional)* If you plan to run multi-machine distributed tuning with PostgreSQL:
 ```bash
 uv add psycopg2-binary
-
 ```
 
 ## Usage
 
 ### 1. Hyperparameter Tuning & Full Training (`tuner.py`)
 
-`tuner.py` is the main entry point. It runs a multi-process Optuna hyperparameter search, automatically retrains a fresh agent using the best configuration found, saves the model weights (`best_<Deck>_<Game>.pth`), evaluates its greedy policy over a large test sample, and prints the learned Basic Strategy table.
+`src/tuner.py` is the main entry point. It runs a multi-process Optuna hyperparameter search, automatically retrains a fresh agent using the best configuration found, saves the model weights (`best_<Deck>_<Game>.pth`), evaluates its greedy policy over a large test sample, and prints the learned Basic Strategy table.
 
 #### Command-Line Options
 
@@ -89,57 +86,46 @@ uv add psycopg2-binary
 
 * **Basic Strategy on an Infinite Deck (Single-Machine Default)**
 ```bash
-  uv run tuner.py --deck Infinite --game European
+  uv run src/tuner.py --deck Infinite --game European
 
 ```
 
 * **Hi-Lo True Count Agent on a 6-Deck Shoe**
 ```bash
-uv run tuner.py --deck TrueCount --game American
+uv run src/tuner.py --deck TrueCount --game American
 
 ```
 
 * **Full Deck-Composition (`ExactCount`) Agent with Extended Warm-Up**
 ```bash
-uv run tuner.py --deck ExactCount --game European --n-suits 0 --n-decks 6 --workers 8 --trials 80 --val-start 250000 --episodes 500000 --storage dqn_optuna.db
-
+uv run src/tuner.py --deck ExactCount --game European --n-suits 0 --n-decks 6 --workers 8 --trials 80 --val-start 250000 --episodes 500000 --storage dqn_optuna.db
 ```
-
 
 * **Multi-Machine Distributed Tuning (PostgreSQL or Shared SMB Log)**
 ```bash
 # Primary node: coordinates search, retrains best model, saves checkpoint, and runs sanity check
-uv run tuner.py --deck ExactCount --game European --workers 8 --trials 100 \
+uv run src/tuner.py --deck ExactCount --game European --workers 8 --trials 100 \
   --storage "postgresql+psycopg2://optuna:optuna@192.168.1.100:5432/optuna"
 
 # Secondary node(s): contributes trials to the shared study and exits cleanly when finished
-uv run tuner.py --deck ExactCount --game European --workers 6 --trials 100 --secondary \
+uv run src/tuner.py --deck ExactCount --game European --workers 6 --trials 100 --secondary \
   --storage "postgresql+psycopg2://optuna:optuna@192.168.1.100:5432/optuna"
 
 ```
 
 * **Inspect All CLI Flags**
 ```bash
-uv run tuner.py --help
+uv run src/tuner.py --help
 
 ```
-
----
 
 ### 2. Single-Thread Throughput Benchmark (`DQN.py`)
 
 Running `DQN.py` directly executes a standalone worst-case single-thread benchmark (`ExactCountDeck`, `batch_size=1024`, `max_memory=80000`, `(128, 64)` MLP) to measure per-core training speed (`it/s`) and verify environment setup before launching multi-worker tuning:
 
 ```bash
-uv run DQN.py
-
+uv run src/DQN.py
 ```
-
----
-
-### 3. Using the Environment & Trained Agent Programmatically
-
-You can import `blackjack.py` and `DQN.py` directly into custom evaluation or simulation scripts:
 
 ## To-Do
 

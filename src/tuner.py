@@ -1,9 +1,11 @@
-import multiprocessing as mp
 import click
 from tqdm import tqdm
-import optuna
-from optuna.storages.journal import JournalFileBackend
+import multiprocessing as mp
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
+import optuna
+from optuna.storages import JournalStorage, RDBStorage, BaseStorage
+from optuna.storages.journal import JournalFileBackend, JournalFileOpenLock
 
 import torch
 torch.set_num_threads(1)
@@ -53,7 +55,7 @@ def decode_params(raw: dict, state_size: int, hidden_dims: tuple) -> dict:
     }
 
 
-def _make_storage(storage_target: str = "dqn_optuna.db") -> optuna.storages.BaseStorage:
+def _make_storage(storage_target: str = "dqn_optuna.db") -> BaseStorage:
     """Create an Optuna storage backend from a file path or database URI.
 
     Supported formats:
@@ -62,16 +64,20 @@ def _make_storage(storage_target: str = "dqn_optuna.db") -> optuna.storages.Base
         3. ``*.db`` -> Local SQLite RDBStorage.
     """
     if storage_target.endswith(".log"):
-        return optuna.storages.JournalStorage(JournalFileBackend(storage_target))
+        return JournalStorage(
+            JournalFileBackend(storage_target, lock_obj=JournalFileOpenLock(storage_target))
+        )
     if "://" in storage_target:
-        return optuna.storages.RDBStorage(
+        return RDBStorage(
             url=storage_target,
             engine_kwargs={"pool_pre_ping": True},
         )
-    return optuna.storages.RDBStorage(
-        url=f"sqlite:///{storage_target}",
-        engine_kwargs={"connect_args": {"timeout": 60}},
-    )
+    if storage_target.endswith(".db"):
+        return RDBStorage(
+            url=f"sqlite:///{storage_target}",
+            engine_kwargs={"connect_args": {"timeout": 60}},
+        )
+    raise ValueError(f"Unsupported storage target: {storage_target}")
 
 
 def _run_optuna_worker(
